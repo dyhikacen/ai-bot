@@ -1,0 +1,21 @@
+{
+  "name": "wa-ai-bot",
+  "version": "1.0.0",
+  "description": "Lightweight, token-efficient personal WhatsApp AI assistant built with Baileys and native fetch",
+  "main": "index.js",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test-ai": "node scripts/test-ai.js",
+    "check": "node --check index.js && node --check src/store.js && node --check src/ai.js && node --check scripts/test-ai.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.3.1",
+    "dotenv": "^18.0.10",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}

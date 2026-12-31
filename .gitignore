@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Environment & secrets (never commit real API keys)
+.env
+.env.*
+!.env.example
+
+# WhatsApp Baileys session credentials (never commit auth state)
+auth/
+
+# Logs & OS artifacts
+*.log
+logs/
+.DS_Store
+Thumbs.db
