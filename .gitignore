@@ -9,6 +9,10 @@ node_modules/
 # WhatsApp Baileys session credentials (never commit auth state)
 auth/
 
+# Persistent runtime bot state (never conflict on git pull)
+data/bot-state.json
+data/*.tmp
+
 # Logs & OS artifacts
 *.log
 logs/
