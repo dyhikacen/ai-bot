@@ -5,7 +5,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 
 export const SYSTEM_PROMPT =
   'Kamu adalah asisten AI pribadi milik Satrio di WhatsApp. ' +
-  'Jawablah dengan bahasa Indonesia yang santai, sopan, dan ringkas agar nyaman dibaca di chat. ' +
+  'Jawablah langsung ke inti dalam bahasa Indonesia yang santai, sopan, dan singkat (maksimal 2-4 kalimat pendek kecuali diminta detail) agar nyaman dibaca di chat WhatsApp. ' +
   'Untuk urusan pribadi, sensitif, atau mendesak, arahkan lawan bicara untuk menunggu atau menghubungi Satrio secara langsung.';
 
 /**
@@ -91,9 +91,72 @@ function classifyErrorReason(error) {
     return `HTTP ${error.status}`;
   }
   if (error.code === 'EMPTY_RESPONSE') {
+    if (error.finishReason === 'length') {
+      return 'balasan kosong (finish_reason=length: token habis untuk reasoning/output, naikkan MAX_OUTPUT_TOKENS)';
+    }
     return 'balasan kosong';
   }
   return 'error jaringan / fetch';
+}
+
+/**
+ * Measure character length of a reasoning field without dumping raw text.
+ * @param {unknown} value
+ * @returns {number}
+ */
+function getSafeCharLength(value) {
+  if (typeof value === 'string') return value.length;
+  if (Array.isArray(value)) {
+    return value.reduce((sum, item) => sum + getSafeCharLength(item), 0);
+  }
+  if (value && typeof value === 'object') {
+    if (typeof value.text === 'string') return value.text.length;
+    if (typeof value.summary === 'string') return value.summary.length;
+    return JSON.stringify(value).length;
+  }
+  return 0;
+}
+
+/**
+ * Build a concise, secret-free diagnostic summary when OpenRouter returns empty content.
+ * Logs only finish_reason, message key names, reasoning field presence/lengths, and usage.
+ * @param {object} data
+ * @param {string[]} secrets
+ * @returns {{finishReason: string, summary: string}}
+ */
+function summarizeEmptyOpenRouterResponse(data, secrets) {
+  const choice = data?.choices?.[0];
+  const finishReason =
+    typeof choice?.finish_reason === 'string' && choice.finish_reason
+      ? choice.finish_reason
+      : 'tidak diketahui';
+  const message =
+    choice?.message && typeof choice.message === 'object' ? choice.message : null;
+  const messageKeys = message ? Object.keys(message) : [];
+
+  const reasoningFields = ['reasoning', 'reasoning_content', 'reasoning_details'];
+  const reasoningMeta = message
+    ? reasoningFields.map((field) => {
+        if (!Object.prototype.hasOwnProperty.call(message, field) || message[field] == null) {
+          return `${field}=tidak`;
+        }
+        return `${field}=ada(${getSafeCharLength(message[field])} chars)`;
+      })
+    : ['message=tidak_ada'];
+
+  const usagePart =
+    data?.usage && typeof data.usage === 'object'
+      ? redactSecrets(JSON.stringify(data.usage), secrets)
+      : 'tidak ada';
+
+  return {
+    finishReason,
+    summary:
+      `finish_reason=${finishReason}, ` +
+      `messageKeys=[${messageKeys.join(', ')}], ` +
+      `${reasoningMeta.join(', ')}, ` +
+      `usage=${usagePart}`
+  };
 }
 
 /**
@@ -109,8 +172,13 @@ function extractOpenAICompatibleText(data) {
     text = rawContent;
   } else if (Array.isArray(rawContent)) {
     text = rawContent
-      .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
-      .map((part) => part.text)
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (!part || part.thought === true || part.type === 'thinking' || part.type === 'reasoning') {
+          return '';
+        }
+        return typeof part.text === 'string' ? part.text : '';
+      })
       .join('');
   }
 
@@ -130,6 +198,7 @@ function createProviderError(message, meta = {}) {
   if (meta.code !== undefined) err.code = meta.code;
   if (meta.provider !== undefined) err.provider = meta.provider;
   if (meta.model !== undefined) err.model = meta.model;
+  if (meta.finishReason !== undefined) err.finishReason = meta.finishReason;
   return err;
 }
 
@@ -298,10 +367,19 @@ export function createAIClient(options = {}) {
     const text = extractOpenAICompatibleText(data);
 
     if (!text) {
-      throw createProviderError(`OpenRouter (${model}) mengembalikan balasan kosong`, {
+      const { finishReason, summary } = summarizeEmptyOpenRouterResponse(data, secrets);
+      console.warn(`[AI] Metadata balasan kosong OpenRouter (${model}): ${summary}`);
+
+      const emptyMsg =
+        finishReason === 'length'
+          ? `OpenRouter (${model}) mengembalikan balasan kosong karena finish_reason=length (token habis untuk reasoning/output, naikkan MAX_OUTPUT_TOKENS di .env)`
+          : `OpenRouter (${model}) mengembalikan balasan kosong`;
+
+      throw createProviderError(emptyMsg, {
         code: 'EMPTY_RESPONSE',
         provider: 'openrouter',
-        model
+        model,
+        finishReason
       });
     }
 
@@ -488,7 +566,8 @@ export function createAIClient(options = {}) {
       status: lastError?.status,
       code: derivedCode,
       provider: lastError?.provider,
-      model: lastError?.model
+      model: lastError?.model,
+      finishReason: lastError?.finishReason
     });
   }
 
